@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RapidPhotoFlow - Photo Upload & Processing</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+        }
+    </style>
+</head>
+<body>
+    <div id="app">
+        <!-- Navigation -->
+        <nav class="bg-white bg-opacity-10 backdrop-blur-lg border-b border-white border-opacity-20 shadow-lg">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                <div class="flex justify-between items-center h-16">
+                    <h1 class="text-2xl font-bold text-white">📸 RapidPhotoFlow</h1>
+                    <div class="flex space-x-1">
+                        <button onclick="showScreen('upload')" id="nav-upload" class="px-4 py-2 rounded-lg bg-white bg-opacity-20 text-white font-semibold">Upload Photos</button>
+                        <button onclick="showScreen('processing')" id="nav-processing" class="px-4 py-2 rounded-lg text-white text-opacity-80 hover:bg-white hover:bg-opacity-10">Processing Queue</button>
+                        <button onclick="showScreen('review')" id="nav-review" class="px-4 py-2 rounded-lg text-white text-opacity-80 hover:bg-white hover:bg-opacity-10">Review Photos</button>
+                    </div>
+                </div>
+            </div>
+        </nav>
+
+        <!-- Main Content -->
+        <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+            <!-- Upload Screen -->
+            <div id="screen-upload" class="screen">
+                <div class="max-w-4xl mx-auto">
+                    <div class="bg-white bg-opacity-10 backdrop-blur-lg rounded-2xl shadow-xl p-8 border border-white border-opacity-20">
+                        <h2 class="text-3xl font-bold text-white mb-6">Upload Photos</h2>
+                        <div id="drop-zone" class="border-2 border-dashed border-white border-opacity-30 rounded-xl p-12 text-center hover:border-white hover:border-opacity-50 transition-all">
+                            <div class="space-y-4">
+                                <div class="text-6xl">📸</div>
+                                <div>
+                                    <p class="text-white text-lg font-semibold mb-2">Drag & drop photos here</p>
+                                    <p class="text-white text-opacity-70">or</p>
+                                </div>
+                                <button onclick="document.getElementById('file-input').click()" class="px-6 py-3 bg-blue-500 text-white rounded-lg font-semibold hover:bg-blue-600 transition-colors">Browse Files</button>
+                                <input type="file" id="file-input" multiple accept="image/*" class="hidden" onchange="handleFileSelect(event)">
+                                <p class="text-white text-opacity-60 text-sm mt-4">Supports multiple files. Max 10MB per file.</p>
+                            </div>
+                        </div>
+                        <div id="file-list" class="mt-6 hidden">
+                            <h3 class="text-white font-semibold mb-3">Selected Files (<span id="file-count">0</span>)</h3>
+                            <div id="files-container" class="space-y-2 max-h-64 overflow-y-auto"></div>
+                            <button onclick="handleUpload()" id="upload-btn" class="w-full mt-4 px-6 py-3 bg-green-500 text-white rounded-lg font-semibold hover:bg-green-600 transition-colors">Upload Photos</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Processing Queue Screen -->
+            <div id="screen-processing" class="screen hidden">
+                <div class="space-y-6">
+                    <div class="bg-white bg-opacity-10 backdrop-blur-lg rounded-2xl shadow-xl p-8 border border-white border-opacity-20">
+                        <h2 class="text-3xl font-bold text-white mb-6">Processing Queue</h2>
+                        <div id="processing-list"></div>
+                    </div>
+                    <div class="bg-white bg-opacity-10 backdrop-blur-lg rounded-2xl shadow-xl p-8 border border-white border-opacity-20">
+                        <h2 class="text-3xl font-bold text-white mb-6">Event Log</h2>
+                        <div id="event-log" class="space-y-2 max-h-96 overflow-y-auto"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Review Photos Screen -->
+            <div id="screen-review" class="screen hidden">
+                <div class="bg-white bg-opacity-10 backdrop-blur-lg rounded-2xl shadow-xl p-8 border border-white border-opacity-20">
+                    <div class="flex items-center justify-between mb-6">
+                        <h2 class="text-3xl font-bold text-white">Review Photos</h2>
+                        <select id="status-filter" onchange="loadPhotos()" class="px-4 py-2 rounded-lg bg-white bg-opacity-20 text-white border border-white border-opacity-30">
+                            <option value="all">All Status</option>
+                            <option value="uploaded">Uploaded</option>
+                            <option value="processing">Processing</option>
+                            <option value="completed">Completed</option>
+                            <option value="failed">Failed</option>
+                        </select>
+                    </div>
+                    <div id="photos-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4"></div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        const API_BASE = '/api';
+        let selectedFiles = [];
+        let currentScreen = 'upload';
+
+        // Screen Navigation
+        function showScreen(screen) {
+            document.querySelectorAll('.screen').forEach(s => s.classList.add('hidden'));
+            document.getElementById(`screen-${screen}`).classList.remove('hidden');
+            
+            document.querySelectorAll('[id^="nav-"]').forEach(btn => {
+                btn.classList.remove('bg-white', 'bg-opacity-20', 'font-semibold');
+                btn.classList.add('text-white', 'text-opacity-80');
+            });
+            document.getElementById(`nav-${screen}`).classList.add('bg-white', 'bg-opacity-20', 'font-semibold');
+            document.getElementById(`nav-${screen}`).classList.remove('text-opacity-80');
+            
+            currentScreen = screen;
+            if (screen === 'processing' || screen === 'review') {
+                loadData();
+                if (screen === 'processing') setInterval(loadData, 2000);
+            }
+        }
+
+        // File Handling
+        const dropZone = document.getElementById('drop-zone');
+        ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+            dropZone.addEventListener(eventName, preventDefaults, false);
+        });
+
+        function preventDefaults(e) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+
+        ['dragenter', 'dragover'].forEach(eventName => {
+            dropZone.addEventListener(eventName, () => dropZone.classList.add('border-blue-500', 'bg-blue-500', 'bg-opacity-10', 'scale-105'));
+        });
+
+        ['dragleave', 'drop'].forEach(eventName => {
+            dropZone.addEventListener(eventName, () => dropZone.classList.remove('border-blue-500', 'bg-blue-500', 'bg-opacity-10', 'scale-105'));
+        });
+
+        dropZone.addEventListener('drop', handleDrop, false);
+
+        function handleDrop(e) {
+            const files = Array.from(e.dataTransfer.files).filter(f => f.type.startsWith('image/'));
+            addFiles(files);
+        }
+
+        function handleFileSelect(e) {
+            const files = Array.from(e.target.files).filter(f => f.type.startsWith('image/'));
+            addFiles(files);
+        }
+
+        function addFiles(files) {
+            selectedFiles = [...selectedFiles, ...files];
+            updateFileList();
+        }
+
+        function removeFile(index) {
+            selectedFiles.splice(index, 1);
+            updateFileList();
+        }
+
+        function updateFileList() {
+            const container = document.getElementById('files-container');
+            const fileList = document.getElementById('file-list');
+            const fileCount = document.getElementById('file-count');
+            
+            if (selectedFiles.length === 0) {
+                fileList.classList.add('hidden');
+                return;
+            }
+            
+            fileList.classList.remove('hidden');
+            fileCount.textContent = selectedFiles.length;
+            container.innerHTML = selectedFiles.map((file, index) => `
+                <div class="flex items-center justify-between bg-white bg-opacity-10 rounded-lg p-3">
+                    <div class="flex items-center space-x-3 flex-1 min-w-0">
+                        <span class="text-2xl">🖼️</span>
+                        <div class="flex-1 min-w-0">
+                            <p class="text-white font-medium truncate">${file.name}</p>
+                            <p class="text-white text-opacity-60 text-sm">${(file.size / 1024 / 1024).toFixed(2)} MB</p>
+                        </div>
+                    </div>
+                    <button onclick="removeFile(${index})" class="ml-4 text-red-500 hover:text-red-400">✕</button>
+                </div>
+            `).join('');
+        }
+
+        async function handleUpload() {
+            if (selectedFiles.length === 0) return;
+            
+            const formData = new FormData();
+            selectedFiles.forEach(file => formData.append('photos', file));
+            
+            const btn = document.getElementById('upload-btn');
+            btn.disabled = true;
+            btn.textContent = 'Uploading...';
+            
+            try {
+                const response = await fetch(`${API_BASE}/photos/upload`, {
+                    method: 'POST',
+                    body: formData
+                });
+                const data = await response.json();
+                if (data.success) {
+                    selectedFiles = [];
+                    updateFileList();
+                    showScreen('processing');
+                }
+            } catch (error) {
+                alert('Upload failed. Please try again.');
+            } finally {
+                btn.disabled = false;
+                btn.textContent = 'Upload Photos';
+            }
+        }
+
+        // Data Loading
+        async function loadData() {
+            await Promise.all([loadPhotos(), loadEvents()]);
+        }
+
+        async function loadPhotos() {
+            try {
+                const status = document.getElementById('status-filter')?.value || 'all';
+                const url = status === 'all' ? `${API_BASE}/photos` : `${API_BASE}/photos?status=${status}`;
+                const response = await fetch(url);
+                const data = await response.json();
+                
+                if (currentScreen === 'processing') {
+                    displayProcessingQueue(data.photos || []);
+                } else if (currentScreen === 'review') {
+                    displayPhotoGrid(data.photos || []);
+                }
+            } catch (error) {
+                console.error('Failed to load photos:', error);
+            }
+        }
+
+        async function loadEvents() {
+            try {
+                const response = await fetch(`${API_BASE}/photos/events`);
+                const data = await response.json();
+                displayEvents(data.events || []);
+            } catch (error) {
+                console.error('Failed to load events:', error);
+            }
+        }
+
+        function displayProcessingQueue(photos) {
+            const container = document.getElementById('processing-list');
+            if (photos.length === 0) {
+                container.innerHTML = '<div class="text-center py-12"><p class="text-white text-opacity-70 text-lg">No photos in queue</p></div>';
+                return;
+            }
+            
+            container.innerHTML = photos.map(photo => `
+                <div class="bg-white bg-opacity-10 rounded-lg p-4 border border-white border-opacity-20 mb-4">
+                    <div class="flex items-center justify-between mb-3">
+                        <div class="flex items-center space-x-3 flex-1 min-w-0">
+                            <span class="text-2xl">🖼️</span>
+                            <div class="flex-1 min-w-0">
+                                <p class="text-white font-medium truncate">${photo.originalName}</p>
+                                <p class="text-white text-opacity-60 text-sm">${new Date(photo.uploadedAt).toLocaleString()}</p>
+                            </div>
+                        </div>
+                        <span class="px-3 py-1 rounded-full text-white text-sm font-semibold ${getStatusColor(photo.status)}">${photo.status}</span>
+                    </div>
+                    ${photo.status === 'processing' || photo.status === 'uploaded' ? `
+                        <div class="mt-3">
+                            <div class="flex justify-between text-white text-opacity-70 text-sm mb-1">
+                                <span>Progress</span>
+                                <span>${photo.progress}%</span>
+                            </div>
+                            <div class="w-full bg-white bg-opacity-20 rounded-full h-2">
+                                <div class="bg-blue-500 h-2 rounded-full transition-all" style="width: ${photo.progress}%"></div>
+                            </div>
+                        </div>
+                    ` : ''}
+                    ${photo.status === 'completed' && photo.url ? `
+                        <div class="mt-3">
+                            <img src="${photo.url}" alt="${photo.originalName}" class="max-w-xs max-h-32 object-contain rounded">
+                        </div>
+                    ` : ''}
+                </div>
+            `).join('');
+        }
+
+        function displayPhotoGrid(photos) {
+            const container = document.getElementById('photos-grid');
+            if (photos.length === 0) {
+                container.innerHTML = '<div class="text-center py-12 col-span-full"><p class="text-white text-opacity-70 text-lg">No photos found</p></div>';
+                return;
+            }
+            
+            container.innerHTML = photos.map(photo => `
+                <div class="bg-white bg-opacity-10 rounded-lg p-4 border border-white border-opacity-20 cursor-pointer hover:bg-white hover:bg-opacity-20 transition-all">
+                    ${photo.url ? `
+                        <img src="${photo.url}" alt="${photo.originalName}" class="w-full h-48 object-cover rounded-lg mb-3">
+                    ` : `
+                        <div class="w-full h-48 bg-white bg-opacity-10 rounded-lg mb-3 flex items-center justify-center">
+                            <span class="text-4xl">🖼️</span>
+                        </div>
+                    `}
+                    <div class="space-y-2">
+                        <p class="text-white font-medium truncate text-sm">${photo.originalName}</p>
+                        <div class="flex items-center justify-between">
+                            <span class="px-2 py-1 rounded-full text-white text-xs font-semibold ${getStatusColor(photo.status)}">${photo.status}</span>
+                            ${photo.status === 'processing' ? `<span class="text-white text-opacity-70 text-xs">${photo.progress}%</span>` : ''}
+                        </div>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function displayEvents(events) {
+            const container = document.getElementById('event-log');
+            if (events.length === 0) {
+                container.innerHTML = '<div class="text-center py-8"><p class="text-white text-opacity-70">No events yet</p></div>';
+                return;
+            }
+            
+            container.innerHTML = events.slice(0, 50).map(event => `
+                <div class="bg-white bg-opacity-5 rounded-lg p-3 border border-white border-opacity-10">
+                    <div class="flex items-start justify-between">
+                        <div class="flex-1 min-w-0">
+                            <div class="flex items-center space-x-2 mb-1">
+                                <span class="text-xs text-white text-opacity-60">${new Date(event.timestamp).toLocaleString()}</span>
+                                <span class="px-2 py-0.5 rounded text-xs font-semibold ${getEventColor(event.type)}">${event.type}</span>
+                            </div>
+                            <p class="text-white text-opacity-90 text-sm">${event.message}</p>
+                        </div>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function getStatusColor(status) {
+            const colors = {
+                uploaded: 'bg-blue-500',
+                processing: 'bg-yellow-500',
+                completed: 'bg-green-500',
+                failed: 'bg-red-500'
+            };
+            return colors[status] || 'bg-gray-500';
+        }
+
+        function getEventColor(type) {
+            const colors = {
+                error: 'bg-red-500 text-white',
+                process_complete: 'bg-green-500 text-white',
+                upload: 'bg-blue-500 text-white',
+                process_start: 'bg-yellow-500 text-white',
+                status_update: 'bg-blue-500 text-white'
+            };
+            return colors[type] || 'bg-gray-500 text-white';
+        }
+
+            // Initialize
+        showScreen('upload');
+        
+        // Auto-refresh processing queue every 2 seconds when on that screen
+        setInterval(() => {
+            if (currentScreen === 'processing') {
+                loadData();
+            }
+        }, 2000);
+    </script>
+</body>
+</html>
+
